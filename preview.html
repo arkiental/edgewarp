@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edge Magnifier Preview</title>
+<style>
+  :root {
+    --bg: #0b0d10; --panel: rgba(17, 20, 25, .94); --fg: #e8eaed; --mut: #9aa3ad;
+    --acc: #4aa3ff; --line: rgba(255, 255, 255, .13); --btn: #1f242c; --btnh: #2a313b;
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #panel { position: fixed; left: 16px; top: 16px; width: 380px; max-height: calc(100vh - 32px); overflow: auto;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 16px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .55); }
+  #panel.hidden { display: none; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  .mut { color: var(--mut); }
+  .small { font-size: 12.5px; }
+  .sec { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+  .sec > .t { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); margin-bottom: 6px; }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button, .btn { flex: 1; background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 8px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .seg button:hover, .btn:hover { background: var(--btnh); }
+  .seg button.on { background: var(--acc); border-color: var(--acc); color: #05121f; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 1fr 64px; align-items: center; gap: 2px 10px; margin: 6px 0; }
+  .row label { grid-column: 1 / 3; font-size: 13px; }
+  .row input[type=range] { width: 100%; accent-color: var(--acc); }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .two label { font-size: 12.5px; color: var(--mut); display: block; }
+  .two input { width: 100%; box-sizing: border-box; background: var(--btn); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 7px; font: inherit; }
+  .chk { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+  .chk input { accent-color: var(--acc); }
+  #stats { font-size: 13px; font-variant-numeric: tabular-nums; }
+  #stats b { color: #fff; }
+  kbd { background: var(--btn); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px Consolas, monospace; }
+  #err { position: fixed; right: 16px; bottom: 16px; max-width: 60vw; background: #3a1014; color: #ffd7d7;
+    border: 1px solid #a33; border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; font: 12px Consolas, monospace; display: none; }
+  #busy { position: fixed; right: 16px; top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 10px; display: none; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="panel">
+  <h1>Edge magnifier — preview</h1>
+  <div class="mut small">The whole screen is warped: 1× in the spotlight, getting bigger toward the edges.
+    Press <kbd>F</kbd> for fullscreen on the TV and sit where you normally sit. <kbd>Space</kbd> flips the effect on and off.</div>
+
+  <div class="sec">
+    <div class="t">Shape</div>
+    <div class="seg" id="mode">
+      <button data-v="1">Spotlight · fit</button>
+      <button data-v="2">Spotlight · fill</button>
+      <button data-v="0">Per-axis</button>
+    </div>
+    <div class="mut small" id="modeNote" style="margin-top:6px"></div>
+  </div>
+
+  <div class="sec">
+    <div class="t">Magnification</div>
+    <div class="row"><label for="mx" id="mxLabel">At the farthest corner</label>
+      <input type="range" id="mx" min="1" max="3.5" step="0.05"><output id="mxO"></output></div>
+    <div class="row" id="myRow"><label for="my">At the top / bottom edges</label>
+      <input type="range" id="my" min="1" max="3.5" step="0.05"><output id="myO"></output></div>
+    <div class="row"><label for="gamma">Curve (1 = linear, higher = flatter center, steeper edges)</label>
+      <input type="range" id="gamma" min="0.5" max="3" step="0.05"><output id="gammaO"></output></div>
+    <div class="row"><label for="cxp">Spotlight position — horizontal (where your eyes are)</label>
+      <input type="range" id="cxp" min="0" max="100" step="0.5"><output id="cxpO"></output></div>
+    <div class="row"><label for="cyp">Spotlight position — vertical</label>
+      <input type="range" id="cyp" min="0" max="100" step="0.5"><output id="cypO"></output></div>
+    <div class="seg" style="margin-top:8px">
+      <button class="btn" id="pLinear">Linear 2× (your idea)</button>
+      <button class="btn" id="pAngle">Match viewing angle</button>
+    </div>
+    <div class="two" style="margin-top:8px">
+      <div><label for="wcm">Screen width (cm)</label><input id="wcm" type="number" step="0.1"></div>
+      <div><label for="dcm">Eye distance (cm)</label><input id="dcm" type="number" step="1"></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="t">What's on screen</div>
+    <div class="seg" id="src">
+      <button data-v="pattern">Test desktop</button>
+      <button data-v="shot">Your screenshot</button>
+    </div>
+    <div class="mut small" style="margin-top:6px">For your own desktop: press <kbd>PrtScn</kbd>, then <kbd>Ctrl</kbd>+<kbd>V</kbd> here,
+      or drop an image file on the page.</div>
+    <div class="seg" id="srcMode" style="margin-top:6px">
+      <button data-v="0">True size (1:1 center)</button>
+      <button data-v="1">Squeeze whole image in</button>
+    </div>
+    <input type="file" id="file" accept="image/*">
+  </div>
+
+  <div class="sec">
+    <div class="chk">
+      <label><input type="checkbox" id="effect"> Effect <kbd>Space</kbd></label>
+      <label><input type="checkbox" id="heat"> Heat map <kbd>M</kbd></label>
+      <label><input type="checkbox" id="grid"> Grid <kbd>G</kbd></label>
+    </div>
+  </div>
+
+  <div class="sec" id="stats"></div>
+
+  <div class="sec small mut">
+    <kbd>F</kbd> fullscreen · <kbd>H</kbd> hide this panel · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> shapes ·
+    <kbd>R</kbd> reset
+  </div>
+  <div style="margin-top:10px"><button class="btn" id="fs" style="width:100%">Fullscreen</button></div>
+</div>
+
+<div id="busy">Building…</div>
+<div id="err"></div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const errBox = $("#err");
+function showError(msg) { errBox.textContent = String(msg); errBox.style.display = "block"; }
+window.addEventListener("error", (e) => showError(e.message + (e.error && e.error.stack ? "\n" + e.error.stack : "")));
+
+// ------------------------------------------------------------------ state
+const DEFAULTS = { mode: 1, mx: 2, my: 1.5, gamma: 1, cxp: 50, cyp: 50, wcm: 188.2, dcm: 75,
+                   srcMode: 0, effect: true, heat: false, grid: false };
+let S = Object.assign({}, DEFAULTS);
+try { Object.assign(S, JSON.parse(localStorage.getItem("edgeMagPreview") || "{}")); } catch (e) {}
+S.effect = true;
+// Optional overrides in the URL, e.g. preview.html#mode=0&heat=1&mx=2.2
+for (const kv of location.hash.slice(1).split("&")) {
+  const [k, v] = kv.split("=");
+  if (k in DEFAULTS && v !== undefined) S[k] = typeof DEFAULTS[k] === "boolean" ? v === "1" || v === "true" : +v;
+}
+function save() { try { localStorage.setItem("edgeMagPreview", JSON.stringify(S)); } catch (e) {} }
+
+const dpr = window.devicePixelRatio || 1;
+const phys = { w: Math.round(screen.width * dpr), h: Math.round(screen.height * dpr) };
+
+// ------------------------------------------------------------------ WebGL
+const cv = $("#cv");
+const gl = cv.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+if (!gl) throw new Error("WebGL2 is not available in this browser.");
+
+const VS = `#version 300 es
+const vec2 p[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+void main(){ gl_Position = vec4(p[gl_VertexID], 0.0, 1.0); }`;
+
+const FS = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uSrc;
+uniform highp sampler2D uLut;
+uniform vec2 uCanvas, uScreen, uC, uD, uM, uImg;
+uniform vec4 uV;               // virtual desktop rect, relative to the spotlight: minX, minY, maxX, maxY
+uniform float uGamma, uImgScale;
+uniform int uMode, uSrcMode, uN, uEffect, uHeat, uGrid;
+out vec4 o;
+
+float G(int row, float t) {     // normalized integral of 1/magnification, from the LUT
+  float f = clamp(t, 0.0, 1.0) * float(uN - 1);
+  int i = int(floor(f)); int j = min(i + 1, uN - 1);
+  float a = texelFetch(uLut, ivec2(i, row), 0).r, b = texelFetch(uLut, ivec2(j, row), 0).r;
+  return mix(a, b, f - float(i));
+}
+float mg(float t, float M) { return 1.0 + (M - 1.0) * pow(clamp(t, 0.0, 1.0), uGamma); }
+vec3 heat(float x) {
+  vec3 a = vec3(0.15, 0.55, 1.0), b = vec3(0.2, 0.85, 0.4), c = vec3(1.0, 0.8, 0.2), d = vec3(1.0, 0.25, 0.2);
+  return x < 0.33 ? mix(a, b, x / 0.33) : (x < 0.66 ? mix(b, c, (x - 0.33) / 0.33) : mix(c, d, (x - 0.66) / 0.34));
+}
+void main() {
+  vec2 fc = vec2(gl_FragCoord.x, uCanvas.y - gl_FragCoord.y);
+  float sc = min(uCanvas.x / uScreen.x, uCanvas.y / uScreen.y);
+  vec2 off = (uCanvas - uScreen * sc) * 0.5;
+  vec2 P = (fc - off) / sc;                         // physical screen pixel being drawn
+  bool offScreen = P.x < 0.0 || P.y < 0.0 || P.x > uScreen.x || P.y > uScreen.y;
+
+  vec2 d = P - uC, u = d, m = vec2(1.0);
+  if (uEffect == 1) {
+    if (uMode == 0) {                                // per-axis
+      vec2 t = abs(d) / uD;
+      u = sign(d) * vec2(uD.x * G(0, t.x), uD.y * G(1, t.y));
+      m = vec2(mg(t.x, uM.x), mg(t.y, uM.y));
+    } else {                                         // radial spotlight
+      float r = length(d), t = r / uD.x, g = uD.x * G(0, t);
+      if (r > 0.0) { u = d * (g / r); m = vec2(mg(t, uM.x), r / max(g, 1e-6)); }
+    }
+  }
+  bool outside = u.x < uV.x || u.y < uV.y || u.x > uV.z || u.y > uV.w;
+  vec2 sp = uSrcMode == 0 ? (uC + u) * uImgScale : (u - uV.xy) / (uV.zw - uV.xy) * uImg;
+  vec3 img = texture(uSrc, clamp(sp / uImg, 0.0, 1.0)).rgb;
+  bool noSrc = sp.x < 0.0 || sp.y < 0.0 || sp.x > uImg.x || sp.y > uImg.y;
+  float hatch = mod(floor((P.x + P.y) / 24.0), 2.0);
+  vec3 col = (outside || noSrc) ? mix(vec3(0.045), vec3(0.085), hatch) : img;
+
+  vec2 k = u / 240.0;
+  vec2 w = fwidth(k);
+  vec2 l = abs(fract(k + 0.5) - 0.5) / max(w, vec2(1e-6));
+  if (uGrid == 1) col = mix(col, vec3(0.3, 0.9, 1.0), (1.0 - clamp(min(l.x, l.y), 0.0, 1.0)) * 0.8);
+
+  float mm = sqrt(m.x * m.y);
+  float kk = (mm - 1.0) / 0.25;
+  float ll = abs(fract(kk + 0.5) - 0.5) / max(fwidth(kk), 1e-6);
+  if (uHeat == 1) {
+    col = mix(col, heat(clamp((mm - 1.0) / 2.0, 0.0, 1.0)), 0.45);
+    col = mix(col, vec3(1.0), (1.0 - clamp(ll, 0.0, 1.0)) * 0.9 * step(0.01, mm - 1.0));
+  }
+  o = vec4(offScreen ? vec3(0.02, 0.02, 0.03) : col, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("Shader: " + gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("Link: " + gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+gl.bindVertexArray(gl.createVertexArray());
+const U = {};
+for (const n of ["uSrc", "uLut", "uCanvas", "uScreen", "uC", "uD", "uM", "uImg", "uV", "uGamma", "uImgScale",
+                 "uMode", "uSrcMode", "uN", "uEffect", "uHeat", "uGrid"]) U[n] = gl.getUniformLocation(prog, n);
+
+const N = 4096;
+const lutTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE1);
+gl.bindTexture(gl.TEXTURE_2D, lutTex);
+for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+                      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+
+const srcTex = gl.createTexture();
+const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+const source = { w: 1, h: 1, kind: "pattern", shot: null };
+
+// ------------------------------------------------------------------ math
+// Magnification at normalized distance t (0 = spotlight, 1 = farthest point): m(t) = 1 + (M - 1) * t^gamma.
+// Screen position -> desktop position is the integral of 1/m, so the desktop shrinks by that much toward the edges.
+function buildLut(M, gamma) {
+  const a = new Float32Array(N), h = 1 / (N - 1);
+  const f = (t) => 1 / (1 + (M - 1) * Math.pow(t, gamma));
+  let acc = 0;
+  for (let i = 1; i < N; i++) {
+    const t0 = (i - 1) * h, t1 = i * h;
+    acc += h * (f(t0) + 4 * f((t0 + t1) / 2) + f(t1)) / 6;
+    a[i] = acc;
+  }
+  return a;
+}
+function Gn(lut, t) {
+  t = Math.min(Math.max(t, 0), 1) * (N - 1);
+  const i = Math.floor(t), j = Math.min(i + 1, N - 1);
+  return lut[i] + (lut[j] - lut[i]) * (t - i);
+}
+function GnInv(lut, g) {
+  if (g >= lut[N - 1]) return Infinity;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (Gn(lut, mid) < g) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+const mag = (t, M) => 1 + (M - 1) * Math.pow(Math.min(Math.max(t, 0), 1), S.gamma);
+
+let G = null; // current geometry
+function geometry() {
+  const W = phys.w, H = phys.h, cx = W * S.cxp / 100, cy = H * S.cyp / 100;
+  const g = { W, H, cx, cy };
+  if (S.mode === 0) {
+    g.dx = Math.max(cx, W - cx); g.dy = Math.max(cy, H - cy);
+    g.lx = buildLut(S.mx, S.gamma); g.ly = buildLut(S.my, S.gamma);
+    g.map = (px, py) => {
+      const dx = px - cx, dy = py - cy;
+      return [Math.sign(dx) * g.dx * Gn(g.lx, Math.abs(dx) / g.dx), Math.sign(dy) * g.dy * Gn(g.ly, Math.abs(dy) / g.dy)];
+    };
+    g.m = (px, py) => [mag(Math.abs(px - cx) / g.dx, S.mx), mag(Math.abs(py - cy) / g.dy, S.my)];
+    const a = g.map(0, 0), b = g.map(W, H);
+    g.v = [a[0], a[1], b[0], b[1]];
+  } else {
+    g.dx = g.dy = Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy));
+    g.lx = g.ly = buildLut(S.mx, S.gamma);
+    g.map = (px, py) => {
+      const dx = px - cx, dy = py - cy, r = Math.hypot(dx, dy);
+      if (r < 1e-9) return [0, 0];
+      const k = g.dx * Gn(g.lx, r / g.dx) / r;
+      return [dx * k, dy * k];
+    };
+    g.m = (px, py) => {
+      const r = Math.hypot(px - cx, py - cy);
+      if (r < 1e-9) return [1, 1];
+      return [mag(r / g.dx, S.mx), r / (g.dx * Gn(g.lx, r / g.dx))]; // radial, tangential
+    };
+    const L = [], T = [], R = [], B = [], n = 800;
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      L.push(g.map(0, f * H)[0]); R.push(g.map(W, f * H)[0]);
+      T.push(g.map(f * W, 0)[1]); B.push(g.map(f * W, H)[1]);
+    }
+    g.v = S.mode === 1
+      ? [Math.max(...L), Math.max(...T), Math.min(...R), Math.min(...B)]   // fit: biggest rectangle fully on screen
+      : [Math.min(...L), Math.min(...T), Math.max(...R), Math.max(...B)];  // fill: smallest rectangle covering the screen
+  }
+  // Coverage: share of the screen with no desktop behind it, and share of the desktop that never reaches the screen.
+  const nx = 192, ny = 108;
+  let black = 0, hidden = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const u = g.map((i + 0.5) / nx * W, (j + 0.5) / ny * H);
+    if (u[0] < g.v[0] || u[1] < g.v[1] || u[0] > g.v[2] || u[1] > g.v[3]) black++;
+    if (S.mode !== 0) {
+      const vx = g.v[0] + (i + 0.5) / nx * (g.v[2] - g.v[0]), vy = g.v[1] + (j + 0.5) / ny * (g.v[3] - g.v[1]);
+      const rv = Math.hypot(vx, vy), t = GnInv(g.lx, rv / g.dx);
+      if (!isFinite(t)) { hidden++; continue; }
+      const k = rv > 0 ? t * g.dx / rv : 0, px = cx + vx * k, py = cy + vy * k;
+      if (px < -0.5 || py < -0.5 || px > W + 0.5 || py > H + 0.5) hidden++;
+    }
+  }
+  g.black = black / (nx * ny); g.hidden = hidden / (nx * ny);
+  return g;
+}
+
+function uploadLut(g) {
+  const data = new Float32Array(N * 2);
+  data.set(g.lx, 0); data.set(g.ly, N);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, lutTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, N, 2, 0, gl.RED, gl.FLOAT, data);
+}
+
+function setSource(img, kind) {
+  let el = img;
+  if (img.width > maxTex || img.height > maxTex) {
+    const k = Math.min(maxTex / img.width, maxTex / img.height);
+    el = document.createElement("canvas");
+    el.width = Math.floor(img.width * k); el.height = Math.floor(img.height * k);
+    el.getContext("2d").drawImage(img, 0, 0, el.width, el.height);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, srcTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 16);
+  source.w = el.width; source.h = el.height; source.kind = kind;
+  syncUI(); request();
+}
+
+// ------------------------------------------------------------------ test desktop
+function makePattern(W, H) {
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  const s = Math.max(1, W / 5120);                 // 150% UI scale at 8K
+  const bg = x.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, "#1d3557"); bg.addColorStop(1, "#0f1d2e");
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+
+  const tb = Math.round(48 * s), m = Math.round(16 * s);
+  const cols = 4, rows = 3;
+  const ww = (W - m * (cols + 1)) / cols, wh = (H - tb - m * (rows + 1)) / rows;
+  const font = (px, w) => `${w || 400} ${Math.round(px * s)}px "Segoe UI", system-ui, sans-serif`;
+  const words = ("Reading text at the edge of a very large screen is harder because it is both farther away and seen at " +
+    "an angle. This preview stretches the picture so that things near the edges are drawn bigger, while the " +
+    "middle stays exactly as it is now. Look straight ahead, then glance at the corners and compare how big the " +
+    "letters feel. Small labels, menus and the clock in the corner are the usual problem spots.").split(" ");
+  const kinds = ["text", "grid", "list", "text", "table", "text", "text", "list", "grid", "text", "table", "text"];
+  let n = 0;
+  for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+    const X = m + q * (ww + m), Y = m + r * (wh + m), kind = kinds[n++ % kinds.length];
+    x.fillStyle = "#f3f3f3"; x.fillRect(X, Y, ww, wh);
+    x.fillStyle = "#e6e9ee"; x.fillRect(X, Y, ww, 32 * s);
+    x.fillStyle = "#222"; x.font = font(13); x.textBaseline = "middle";
+    x.fillText(`Window ${r + 1}·${q + 1} — ${kind}`, X + 12 * s, Y + 16 * s);
+    x.textAlign = "right"; x.fillText("—   ☐   ✕", X + ww - 14 * s, Y + 16 * s); x.textAlign = "left";
+    x.save(); x.beginPath(); x.rect(X, Y + 32 * s, ww, wh - 32 * s); x.clip();
+    const pad = 16 * s, top = Y + 32 * s + pad;
+    if (kind === "text") {
+      x.fillStyle = "#1b1b1b"; x.font = font(14); x.textBaseline = "top";
+      const lh = 21 * s; let yy = top, line = "", wi = (r * 7 + q * 3) % words.length;
+      while (yy < Y + wh - lh) {
+        const w = words[wi++ % words.length], test = line ? line + " " + w : w;
+        if (x.measureText(test).width > ww - 2 * pad) { x.fillText(line, X + pad, yy); yy += lh; line = w; } else line = test;
+      }
+    } else if (kind === "grid") {
+      const step = 60 * s;
+      x.strokeStyle = "#9aa7b8"; x.lineWidth = Math.max(1, s);
+      for (let gx = X + pad; gx < X + ww - pad; gx += step) { x.beginPath(); x.moveTo(gx, top); x.lineTo(gx, Y + wh - pad); x.stroke(); }
+      for (let gy = top; gy < Y + wh - pad; gy += step) { x.beginPath(); x.moveTo(X + pad, gy); x.lineTo(X + ww - pad, gy); x.stroke(); }
+      x.strokeStyle = "#d33"; x.lineWidth = 3 * s;
+      x.beginPath(); x.arc(X + ww / 2, Y + wh / 2 + 16 * s, Math.min(ww, wh) * 0.3, 0, Math.PI * 2); x.stroke();
+    } else if (kind === "list") {
+      x.font = font(14); x.textBaseline = "middle";
+      const lh = 36 * s; let i = 0;
+      for (let yy = top; yy < Y + wh - lh; yy += lh, i++) {
+        x.strokeStyle = "#666"; x.lineWidth = Math.max(1, s); x.strokeRect(X + pad, yy + 9 * s, 16 * s, 16 * s);
+        if (i % 3 === 0) { x.fillStyle = "#0a64d6"; x.fillRect(X + pad + 3 * s, yy + 12 * s, 10 * s, 10 * s); }
+        x.fillStyle = "#1b1b1b"; x.fillText(`Setting number ${i + 1}: show small labels clearly`, X + pad + 28 * s, yy + 17 * s);
+        x.fillStyle = "#0a64d6"; x.textAlign = "right"; x.fillText("Change", X + ww - pad, yy + 17 * s); x.textAlign = "left";
+      }
+    } else {
+      x.font = font(13); x.textBaseline = "middle";
+      const lh = 26 * s, cw = (ww - 2 * pad) / 6; let i = 0;
+      for (let yy = top; yy < Y + wh - lh; yy += lh, i++) {
+        x.fillStyle = i === 0 ? "#dde3ea" : (i % 2 ? "#fff" : "#f6f7f9"); x.fillRect(X + pad, yy, ww - 2 * pad, lh);
+        x.fillStyle = "#1b1b1b";
+        for (let k = 0; k < 6; k++) x.fillText(i === 0 ? "Column " + (k + 1) : ((i * 37 + k * 113) % 997 / 10).toFixed(1), X + pad + k * cw + 6 * s, yy + lh / 2);
+      }
+    }
+    x.restore();
+  }
+  // taskbar
+  x.fillStyle = "#202020"; x.fillRect(0, H - tb, W, tb);
+  x.fillStyle = "#3a8dde";
+  for (let i = -4; i <= 4; i++) x.fillRect(W / 2 + i * 44 * s - 14 * s, H - tb + 10 * s, 28 * s, 28 * s);
+  x.fillStyle = "#fff"; x.font = font(12); x.textBaseline = "middle"; x.textAlign = "right";
+  x.fillText("12:34", W - 16 * s, H - tb + 16 * s); x.fillText("01/12/2026", W - 16 * s, H - tb + 33 * s);
+  x.textAlign = "left"; x.fillText("ENG   ⌃   ☁   🔊", W - 230 * s, H - tb / 2);
+  // spotlight crosshair
+  x.strokeStyle = "rgba(255,60,60,.9)"; x.lineWidth = 2 * s;
+  x.beginPath(); x.arc(W / 2, H / 2, 18 * s, 0, Math.PI * 2); x.moveTo(W / 2 - 30 * s, H / 2); x.lineTo(W / 2 + 30 * s, H / 2);
+  x.moveTo(W / 2, H / 2 - 30 * s); x.lineTo(W / 2, H / 2 + 30 * s); x.stroke();
+  return c;
+}
+
+// ------------------------------------------------------------------ render
+let pending = false, geoDirty = true;
+function request(geo) { if (geo) geoDirty = true; if (!pending) { pending = true; requestAnimationFrame(draw); } }
+function draw() {
+  pending = false;
+  const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  if (geoDirty) { G = geometry(); uploadLut(G); geoDirty = false; updateStats(); }
+  const eff = S.effect ? 1 : 0;
+  const v = eff ? G.v : [-G.cx, -G.cy, G.W - G.cx, G.H - G.cy];
+  gl.viewport(0, 0, w, h);
+  gl.uniform1i(U.uSrc, 0); gl.uniform1i(U.uLut, 1);
+  gl.uniform2f(U.uCanvas, w, h); gl.uniform2f(U.uScreen, G.W, G.H);
+  gl.uniform2f(U.uC, G.cx, G.cy); gl.uniform2f(U.uD, G.dx, G.dy);
+  gl.uniform2f(U.uM, S.mx, S.my); gl.uniform2f(U.uImg, source.w, source.h);
+  gl.uniform4f(U.uV, v[0], v[1], v[2], v[3]);
+  gl.uniform1f(U.uGamma, S.gamma); gl.uniform1f(U.uImgScale, source.w / G.W);
+  gl.uniform1i(U.uMode, S.mode); gl.uniform1i(U.uSrcMode, S.srcMode); gl.uniform1i(U.uN, N);
+  gl.uniform1i(U.uEffect, eff); gl.uniform1i(U.uHeat, S.heat ? 1 : 0); gl.uniform1i(U.uGrid, S.grid ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function fmt(m) { return m[0].toFixed(2) === m[1].toFixed(2) ? m[0].toFixed(2) + "×" : m[0].toFixed(2) + "× / " + m[1].toFixed(2) + "×"; }
+function updateStats() {
+  const g = G, vw = g.v[2] - g.v[0], vh = g.v[3] - g.v[1];
+  const pct = (a) => (a * 100).toFixed(a < 0.1 ? 1 : 0) + "%";
+  const pts = S.mode === 0
+    ? [["right edge", g.W, g.cy], ["top edge", g.cx, 0], ["top-right corner", g.W, 0]]
+    : [["right edge", g.W, g.cy], ["top edge", g.cx, 0], ["top-right corner", g.W, 0]];
+  const kind = S.mode === 0 ? "(wide / tall)" : "(toward center / sideways)";
+  let html = `Windows would draw a desktop of <b>${Math.round(vw).toLocaleString()} × ${Math.round(vh).toLocaleString()}</b> px
+    (${pct(vw / g.W)} × ${pct(vh / g.H)} of the panel's ${g.W.toLocaleString()} × ${g.H.toLocaleString()}),
+    about ${Math.round(vw / dpr).toLocaleString()} × ${Math.round(vh / dpr).toLocaleString()} at your ${Math.round(dpr * 100)}% scaling.<br>`;
+  if (S.mode === 1) html += `Black bands: <b>${pct(g.black)}</b> of the screen.<br>`;
+  if (S.mode === 2) html += `Desktop cut off at the corners: <b>${pct(g.hidden)}</b> of it never reaches the screen.<br>`;
+  html += `<div style="margin-top:6px">Size ${kind}:<br>center 1.00×`;
+  for (const [name, px, py] of pts) html += ` · ${name} <b>${fmt(g.m(px, py))}</b>`;
+  html += "</div>";
+  $("#stats").innerHTML = html;
+}
+
+// ------------------------------------------------------------------ UI
+const NOTES = {
+  1: "Your idea: a round spotlight. The whole desktop stays visible, but the round shape doesn't match the rectangular desktop, so black bands appear in the middle of each screen edge.",
+  2: "Round spotlight, zoomed until the black bands are gone. The desktop's corners (Start, tray, clock) are pushed off the screen.",
+  0: "Width grows with left/right distance and height with up/down distance. Rectangles stay rectangles and straight lines stay straight. This is the only shape that maps a rectangular desktop onto the screen with nothing lost.",
+};
+function syncUI() {
+  for (const b of document.querySelectorAll("#mode button")) b.classList.toggle("on", +b.dataset.v === S.mode);
+  for (const b of document.querySelectorAll("#srcMode button")) b.classList.toggle("on", +b.dataset.v === S.srcMode);
+  for (const b of document.querySelectorAll("#src button")) b.classList.toggle("on", b.dataset.v === source.kind);
+  $("#modeNote").textContent = NOTES[S.mode];
+  $("#mxLabel").textContent = S.mode === 0 ? "At the left / right edges" : "At the farthest corner";
+  $("#myRow").style.display = S.mode === 0 ? "" : "none";
+  for (const k of ["mx", "my", "gamma", "cxp", "cyp"]) {
+    $("#" + k).value = S[k];
+    $("#" + k + "O").textContent = k === "cxp" || k === "cyp" ? S[k] + "%" : (+S[k]).toFixed(2) + (k === "gamma" ? "" : "×");
+  }
+  $("#wcm").value = S.wcm; $("#dcm").value = S.dcm;
+  $("#effect").checked = S.effect; $("#heat").checked = S.heat; $("#grid").checked = S.grid;
+}
+function set(patch, geo) { Object.assign(S, patch); save(); syncUI(); request(geo); }
+
+for (const k of ["mx", "my", "gamma", "cxp", "cyp"]) $("#" + k).addEventListener("input", (e) => set({ [k]: +e.target.value }, true));
+$("#wcm").addEventListener("change", (e) => set({ wcm: +e.target.value || DEFAULTS.wcm }));
+$("#dcm").addEventListener("change", (e) => set({ dcm: +e.target.value || DEFAULTS.dcm }));
+$("#mode").addEventListener("click", (e) => { if (e.target.dataset.v) set({ mode: +e.target.dataset.v }, true); });
+$("#srcMode").addEventListener("click", (e) => { if (e.target.dataset.v) set({ srcMode: +e.target.dataset.v }); });
+$("#src").addEventListener("click", (e) => {
+  const v = e.target.dataset.v;
+  if (v === "pattern") setSource(pattern(), "pattern");
+  else if (v === "shot") { if (source.shot) setSource(source.shot, "shot"); else $("#file").click(); }
+});
+$("#effect").addEventListener("change", (e) => set({ effect: e.target.checked }));
+$("#heat").addEventListener("change", (e) => set({ heat: e.target.checked }));
+$("#grid").addEventListener("change", (e) => set({ grid: e.target.checked }));
+$("#pLinear").addEventListener("click", () => set({ mode: 1, mx: 2, gamma: 1, cxp: 50, cyp: 50 }, true));
+$("#pAngle").addEventListener("click", () => {
+  // Distance-and-angle correct per axis: magnification 1 + (offset / eyeDistance)^2, i.e. desktop = D * atan(x / D).
+  const cmPerPx = S.wcm / phys.w, cx = phys.w * S.cxp / 100, cy = phys.h * S.cyp / 100, D = S.dcm;
+  if (S.mode === 0) {
+    const X = Math.max(cx, phys.w - cx) * cmPerPx, Y = Math.max(cy, phys.h - cy) * cmPerPx;
+    set({ mx: Math.min(3.5, 1 + (X / D) ** 2), my: Math.min(3.5, 1 + (Y / D) ** 2), gamma: 2 }, true);
+  } else {
+    const R = Math.max(Math.hypot(cx, cy), Math.hypot(phys.w - cx, cy), Math.hypot(cx, phys.h - cy), Math.hypot(phys.w - cx, phys.h - cy)) * cmPerPx;
+    set({ mx: Math.min(3.5, 1 + (R / D) ** 2), gamma: 2 }, true);
+  }
+});
+$("#fs").addEventListener("click", toggleFs);
+function toggleFs() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); }
+
+async function loadBlob(blob) {
+  try { const bmp = await createImageBitmap(blob); source.shot = bmp; setSource(bmp, "shot"); }
+  catch (e) { showError("Couldn't read that image: " + e.message); }
+}
+$("#file").addEventListener("change", (e) => { if (e.target.files[0]) loadBlob(e.target.files[0]); e.target.value = ""; });
+window.addEventListener("paste", (e) => {
+  for (const it of e.clipboardData.items) if (it.type.startsWith("image/")) { loadBlob(it.getAsFile()); e.preventDefault(); return; }
+});
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && f.type.startsWith("image/")) loadBlob(f); });
+window.addEventListener("resize", () => request());
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" && e.target.type === "number") return;
+  const k = e.key.toLowerCase();
+  if (k === " ") { set({ effect: !S.effect }); e.preventDefault(); }
+  else if (k === "m") set({ heat: !S.heat });
+  else if (k === "g") set({ grid: !S.grid });
+  else if (k === "h") $("#panel").classList.toggle("hidden");
+  else if (k === "f") toggleFs();
+  else if (k === "1") set({ mode: 1 }, true);
+  else if (k === "2") set({ mode: 2 }, true);
+  else if (k === "3") set({ mode: 0 }, true);
+  else if (k === "r") set(Object.assign({}, DEFAULTS), true);
+});
+
+let patternCanvas = null;
+function pattern() { if (!patternCanvas) patternCanvas = makePattern(phys.w, phys.h); return patternCanvas; }
+
+$("#busy").style.display = "block";
+setTimeout(() => {
+  try { setSource(pattern(), "pattern"); } catch (e) { showError(e.stack || e); }
+  $("#busy").style.display = "none";
+}, 30);
+syncUI();
+</script>
+</body>
+</html>

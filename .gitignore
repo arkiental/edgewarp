@@ -1,0 +1,11 @@
+# Build output
+edgewarp/target/
+
+# Local install: built program, settings, logs
+bin/
+*.log
+
+# Driver binaries are downloaded (and checksum-verified) by vdd.ps1
+driver/MttVDD.dll
+driver/MttVDD.inf
+driver/mttvdd.cat

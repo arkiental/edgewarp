@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EdgeWarp Control</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --fg: #e9ebef; --mut: #9aa3ae; --line: rgba(255,255,255,.1);
+    --acc: #4aa3ff; --acc2: #f0a040; --btn: #222730; --btnh: #2b313c; --bad: #ff6b6b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f3f4f7; --card: #ffffff; --fg: #15181d; --mut: #5d6672; --line: rgba(0,0,0,.1);
+      --acc: #1a73e8; --acc2: #c26a00; --btn: #eceef2; --btnh: #e1e4ea; --bad: #c62828; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 28px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  .pill { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--btn); color: var(--mut); white-space: nowrap; }
+  .pill.on { background: color-mix(in srgb, var(--acc) 22%, transparent); color: var(--acc); }
+  .pill.busy { background: color-mix(in srgb, var(--acc2) 22%, transparent); color: var(--acc2); }
+  .pill.off { color: var(--bad); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .t { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); margin-bottom: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--mut); }
+  canvas { width: 100%; height: 120px; display: block; margin-top: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--mut); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  .row { margin: 10px 0 14px; }
+  .row .lab { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+  .row .lab output { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .row .hint { font-size: 12px; color: var(--mut); }
+  input[type=range] { width: 100%; accent-color: var(--acc); margin: 6px 0 0; }
+  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
+  .seg button, .wide { flex: 1; background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 7px;
+    padding: 7px 8px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button:hover, .wide:hover { background: var(--btnh); }
+  .seg button.on { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .wide { width: 100%; padding: 10px; }
+  .danger { color: var(--bad); }
+  #msg { font-size: 12.5px; color: var(--acc2); min-height: 1em; margin-top: 6px; }
+  #screen { width: 100%; display: block; border-radius: 6px; cursor: crosshair; touch-action: none; outline: none;
+    border: 1px solid var(--line); }
+  #screen:focus-visible { box-shadow: 0 0 0 2px var(--acc); }
+  .shead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .shead output { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--mut); }
+  .scale { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mut); margin-top: 8px; }
+  .scale .bar { flex: 1; height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, rgb(38,140,255), rgb(51,217,102), rgb(255,204,51), rgb(255,64,51)); }
+  .offnote { display: none; }
+  body.isoff .offnote { display: block; }
+  body.isoff .needon { opacity: .4; pointer-events: none; }
+  @media (max-width: 460px) { .grid2 { grid-template-columns: 1fr; } .stats { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EdgeWarp</h1>
+    <span class="pill" id="pill">connecting…</span>
+  </header>
+
+  <div class="card offnote">EdgeWarp is off. Start <b>edgewarp.exe</b>; this page reconnects by itself.</div>
+
+  <div class="card needon">
+    <div class="shead"><div class="t" style="margin:0">Screen · drag the dot to set the 1× spot</div><output id="spotO"></output></div>
+    <canvas id="screen" tabindex="0" aria-label="Screen preview. Drag or use the arrow keys to move the 1x spot; double-click to center it."></canvas>
+    <div class="scale"><span>1.0×</span><div class="bar"></div><span>2.5×</span>
+      <span style="margin-left:8px">grid = desktop, stretched as on the TV · double-click to center</span></div>
+  </div>
+
+  <div class="card needon">
+    <div class="stats">
+      <div class="stat"><b id="sDesk">–</b><span>desktop (px)</span></div>
+      <div class="stat"><b id="sH">–</b><span>left / right edges</span></div>
+      <div class="stat"><b id="sV">–</b><span>top / bottom edges</span></div>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="legend"><span><i style="background:var(--acc)"></i>across the width</span><span><i style="background:var(--acc2)"></i>across the height</span></div>
+    <div id="msg"></div>
+  </div>
+
+  <div class="card needon">
+    <div class="t">Edge magnification <span style="text-transform:none;letter-spacing:0">(changes the desktop size, screen blinks once)</span></div>
+    <div class="row"><div class="lab"><span>Left / right edges</span><output id="mag_hO"></output></div>
+      <input type="range" id="mag_h" min="1" max="2.5" step="0.25"></div>
+    <div class="row"><div class="lab"><span>Top / bottom edges</span><output id="mag_vO"></output></div>
+      <input type="range" id="mag_v" min="1" max="2" step="0.25"></div>
+  </div>
+
+  <div class="card needon">
+    <div class="t">Shape (live)</div>
+    <div class="row"><div class="lab"><span>Curve</span><output id="curveO"></output></div>
+      <div class="hint">1 = straight line from the center. Higher keeps the middle at 1× longer and grows faster near the edges.</div>
+      <input type="range" id="curve" min="0.5" max="3" step="0.05"></div>
+    <div class="grid2">
+      <div class="row"><div class="lab"><span>1× spot, horizontal</span><output id="center_xO"></output></div>
+        <input type="range" id="center_x" min="10" max="90" step="0.5"></div>
+      <div class="row"><div class="lab"><span>1× spot, vertical</span><output id="center_yO"></output></div>
+        <input type="range" id="center_y" min="10" max="90" step="0.5"></div>
+    </div>
+  </div>
+
+  <div class="card needon">
+    <div class="t">Display (live)</div>
+    <div class="row"><div class="lab"><span>Windows scaling</span></div>
+      <div class="seg" id="scale_percent"><button data-v="100">100%</button><button data-v="125">125%</button><button data-v="150">150%</button><button data-v="175">175%</button><button data-v="200">200%</button></div></div>
+    <div class="grid2">
+      <div class="row"><div class="lab"><span>Edge sharpness</span></div>
+        <div class="seg" id="filter"><button data-v="1">Sharp</button><button data-v="0">Soft</button></div></div>
+      <div class="row"><div class="lab"><span>Tuning overlay</span></div>
+        <div class="seg" id="overlay"><button data-v="0">Off</button><button data-v="1">Heat</button><button data-v="2">Grid</button></div></div>
+    </div>
+  </div>
+
+  <div class="card needon">
+    <div class="t">Screenshots</div>
+    <div class="hint" style="font-size:12.5px;color:var(--mut);margin-bottom:10px">
+      Saves three PNGs: the desktop as Windows draws it, exactly what the TV shows, and both side by side.
+      Shortcut: <b>Ctrl+Alt+Shift+S</b>.</div>
+    <div class="seg"><button id="shot">Take screenshots</button><button id="openShots">Open folder</button></div>
+    <div id="shotMsg" class="hint" style="font-size:12.5px;color:var(--mut);margin-top:8px"></div>
+  </div>
+
+  <button class="wide danger needon" id="off">Turn EdgeWarp off</button>
+</main>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+let state = null, dragging = null, sendTimer = null, lastSent = 0, queued = {};
+
+async function api(path, method) {
+  const r = await fetch(path, { method: method || "GET", headers: method === "POST" ? { "X-EdgeWarp": "1" } : {} });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+function setOff(off) {
+  document.body.classList.toggle("isoff", off);
+  const p = $("#pill");
+  if (off) { p.textContent = "off"; p.className = "pill off"; }
+}
+
+function render(s) {
+  state = s;
+  setOff(false);
+  const p = $("#pill");
+  p.textContent = s.busy ? "applying…" : "on";
+  p.className = "pill " + (s.busy ? "busy" : "on");
+  $("#sDesk").textContent = s.virt_w + " × " + s.virt_h;
+  $("#sH").textContent = s.actual_mag_h.toFixed(2) + "×";
+  $("#sV").textContent = s.actual_mag_v.toFixed(2) + "×";
+  $("#msg").textContent = s.message || "";
+  $("#shotMsg").textContent = (/screenshot/i.test(s.message || "") ? s.message + " " : "") + "Folder: " + (s.shots_dir || "");
+  const centerBusy = dragging === "center" || "center_x" in queued || "center_y" in queued;
+  for (const k of ["mag_h", "mag_v", "curve", "center_x", "center_y"]) {
+    if (dragging === k || k in queued || (centerBusy && k.startsWith("center"))) continue;
+    $("#" + k).value = s[k];
+    $("#" + k + "O").textContent = fmt(k, s[k]);
+  }
+  if (!centerBusy && dragging !== "center_x" && dragging !== "center_y") spot.x = spot.y = null;
+  for (const k of ["scale_percent", "filter", "overlay"])
+    for (const b of document.querySelectorAll("#" + k + " button")) b.classList.toggle("on", +b.dataset.v === s[k]);
+  drawChart(s);
+  drawScreen(s);
+}
+
+function fmt(k, v) {
+  v = +v;
+  if (k === "center_x" || k === "center_y") return v.toFixed(1) + "%";
+  if (k === "curve") return v.toFixed(2);
+  return v.toFixed(2) + "×";
+}
+
+// ---------------------------------------------------------------- 16:9 screen preview
+const spot = { x: null, y: null }; // local position while it is being moved (null = use the server's)
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+
+function interp(arr, t) {
+  const f = clamp(t, 0, 1) * (arr.length - 1), i = Math.floor(f), j = Math.min(i + 1, arr.length - 1);
+  return arr[i] + (arr[j] - arr[i]) * (f - i);
+}
+function heatRGB(x) { // same colors as the TV overlay
+  const st = [[38, 140, 255], [51, 217, 102], [255, 204, 51], [255, 64, 51]], p = [0, 0.33, 0.66, 1];
+  for (let i = 1; i < 4; i++) if (x <= p[i]) {
+    const f = (x - p[i - 1]) / (p[i] - p[i - 1]);
+    return st[i - 1].map((a, k) => a + (st[i][k] - a) * f);
+  }
+  return st[3];
+}
+// Desktop position (0..1) reached at each sample across the panel: the running sum of 1 / magnification.
+function cumul(arr) {
+  const c = [0];
+  for (let i = 1; i < arr.length; i++) c.push(c[i - 1] + 0.5 * (1 / arr[i - 1] + 1 / arr[i]));
+  return c.map((v) => v / c[c.length - 1]);
+}
+function panelPos(c, v) { // panel position (0..1) that shows desktop position v
+  for (let i = 1; i < c.length; i++) if (c[i] >= v) return (i - 1 + (v - c[i - 1]) / ((c[i] - c[i - 1]) || 1)) / (c.length - 1);
+  return 1;
+}
+
+function drawScreen(s) {
+  const c = $("#screen"), dpr = devicePixelRatio || 1;
+  const w = c.clientWidth, h = Math.round(w * (s.tv_h || 9) / (s.tv_w || 16));
+  c.style.height = h + "px";
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+
+  // Heat map of the magnification (geometric mean of width and height stretch).
+  const lw = 192, lh = Math.max(2, Math.round(lw * h / w));
+  const off = document.createElement("canvas"); off.width = lw; off.height = lh;
+  const og = off.getContext("2d"), img = og.createImageData(lw, lh);
+  for (let y = 0; y < lh; y++) {
+    const mv = interp(s.profile_v, y / (lh - 1));
+    for (let x = 0; x < lw; x++) {
+      const m = Math.sqrt(interp(s.profile_h, x / (lw - 1)) * mv), col = heatRGB(clamp((m - 1) / 1.5, 0, 1)), o = (y * lw + x) * 4;
+      img.data[o] = col[0] * 0.8; img.data[o + 1] = col[1] * 0.8; img.data[o + 2] = col[2] * 0.8; img.data[o + 3] = 255;
+    }
+  }
+  og.putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(off, 0, 0, w, h);
+
+  // Evenly spaced desktop grid, drawn where it lands on the TV (wider cells = bigger).
+  const cx = cumul(s.profile_h), cy = cumul(s.profile_v);
+  g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1;
+  for (let k = 1; k < 16; k++) { const x = Math.round(panelPos(cx, k / 16) * w) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  for (let k = 1; k < 9; k++) { const y = Math.round(panelPos(cy, k / 9) * h) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+
+  // The 1x spot.
+  const px = (spot.x ?? s.center_x) / 100 * w, py = (spot.y ?? s.center_y) / 100 * h;
+  g.lineWidth = 2; g.strokeStyle = "#fff"; g.fillStyle = "rgba(0,0,0,.55)";
+  g.beginPath(); g.arc(px, py, 11, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(px - 18, py); g.lineTo(px - 5, py); g.moveTo(px + 5, py); g.lineTo(px + 18, py);
+  g.moveTo(px, py - 18); g.lineTo(px, py - 5); g.moveTo(px, py + 5); g.lineTo(px, py + 18); g.stroke();
+  g.fillStyle = "#fff"; g.font = "600 12px Segoe UI, sans-serif"; g.textAlign = "left";
+  g.fillText("1×", px + 14 > w - 24 ? px - 34 : px + 14, py - 12 < 12 ? py + 26 : py - 12);
+  $("#spotO").textContent = (spot.x ?? s.center_x).toFixed(1) + "% , " + (spot.y ?? s.center_y).toFixed(1) + "%";
+}
+
+function setSpot(x, y, now) {
+  x = Math.round(clamp(x, 10, 90) * 2) / 2; y = Math.round(clamp(y, 10, 90) * 2) / 2;
+  spot.x = x; spot.y = y;
+  $("#center_x").value = x; $("#center_xO").textContent = fmt("center_x", x);
+  $("#center_y").value = y; $("#center_yO").textContent = fmt("center_y", y);
+  if (state) drawScreen(state);
+  send({ center_x: x, center_y: y }, now);
+}
+const scr = $("#screen");
+function spotFrom(e, now) {
+  const r = scr.getBoundingClientRect();
+  setSpot((e.clientX - r.left) / r.width * 100, (e.clientY - r.top) / r.height * 100, now);
+}
+scr.addEventListener("pointerdown", (e) => { scr.setPointerCapture(e.pointerId); dragging = "center"; spotFrom(e); });
+scr.addEventListener("pointermove", (e) => { if (dragging === "center") spotFrom(e); });
+scr.addEventListener("pointerup", (e) => { if (dragging === "center") { spotFrom(e, true); dragging = null; } });
+scr.addEventListener("pointercancel", () => { dragging = null; });
+scr.addEventListener("dblclick", () => setSpot(50, 50, true));
+scr.addEventListener("keydown", (e) => {
+  const d = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, -0.5], ArrowDown: [0, 0.5] }[e.key];
+  if (!d || !state) return;
+  e.preventDefault();
+  const k = e.shiftKey ? 4 : 1;
+  setSpot((spot.x ?? state.center_x) + d[0] * k, (spot.y ?? state.center_y) + d[1] * k);
+});
+
+function drawChart(s) {
+  const c = $("#chart"), dpr = devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const g = c.getContext("2d");
+  g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement);
+  const max = Math.max(2, ...s.profile_h, ...s.profile_v) * 1.05;
+  const y = (m) => h - 14 - (m - 1) / (max - 1) * (h - 22);
+  g.strokeStyle = css.getPropertyValue("--line"); g.fillStyle = css.getPropertyValue("--mut");
+  g.font = "11px Segoe UI, sans-serif"; g.lineWidth = 1;
+  for (let m = 1; m <= max; m += 0.5) {
+    g.beginPath(); g.moveTo(28, y(m)); g.lineTo(w, y(m)); g.stroke();
+    g.fillText(m.toFixed(1) + "×", 0, y(m) + 4);
+  }
+  g.fillText("edge", 28, h - 1); g.fillText("center", (w + 28) / 2 - 16, h - 1); g.fillText("edge", w - 26, h - 1);
+  const line = (arr, color) => {
+    g.strokeStyle = color; g.lineWidth = 2.5; g.beginPath();
+    arr.forEach((m, i) => { const x = 28 + i / (arr.length - 1) * (w - 30); i ? g.lineTo(x, y(m)) : g.moveTo(x, y(m)); });
+    g.stroke();
+  };
+  line(s.profile_v, css.getPropertyValue("--acc2"));
+  line(s.profile_h, css.getPropertyValue("--acc"));
+}
+
+function send(patch, now) {
+  Object.assign(queued, patch);
+  const go = async () => {
+    sendTimer = null;
+    const q = new URLSearchParams(queued).toString();
+    queued = {};
+    lastSent = performance.now();
+    try { render(await api("/api/set?" + q, "POST")); } catch (e) { setOff(true); }
+  };
+  clearTimeout(sendTimer);
+  const wait = now ? 0 : Math.max(0, 70 - (performance.now() - lastSent));
+  sendTimer = setTimeout(go, wait);
+}
+
+for (const k of ["curve", "center_x", "center_y"]) {
+  const el = $("#" + k);
+  el.addEventListener("pointerdown", () => dragging = k);
+  el.addEventListener("pointerup", () => dragging = null);
+  el.addEventListener("input", () => {
+    $("#" + k + "O").textContent = fmt(k, el.value);
+    if (k === "center_x") spot.x = +el.value;
+    if (k === "center_y") spot.y = +el.value;
+    if (state && k.startsWith("center")) drawScreen(state);
+    send({ [k]: el.value });
+  });
+}
+for (const k of ["mag_h", "mag_v"]) {
+  const el = $("#" + k);
+  el.addEventListener("pointerdown", () => dragging = k);
+  el.addEventListener("input", () => { $("#" + k + "O").textContent = fmt(k, el.value); });
+  el.addEventListener("change", () => { dragging = null; send({ [k]: el.value }, true); });
+}
+for (const k of ["scale_percent", "filter", "overlay"])
+  $("#" + k).addEventListener("click", (e) => { if (e.target.dataset.v) send({ [k]: e.target.dataset.v }, true); });
+$("#shot").addEventListener("click", async () => {
+  $("#msg").textContent = "Taking screenshots…";
+  try { render(await api("/api/screenshot", "POST")); } catch (e) { setOff(true); }
+});
+$("#openShots").addEventListener("click", () => api("/api/open-folder", "POST").catch(() => setOff(true)));
+$("#off").addEventListener("click", async () => {
+  if (!confirm("Turn EdgeWarp off and go back to the normal display?")) return;
+  try { await api("/api/off", "POST"); } catch (e) {}
+  setOff(true);
+});
+addEventListener("resize", () => { if (state) { drawChart(state); drawScreen(state); } });
+
+async function poll() {
+  try { if (!sendTimer) render(await api("/api/state")); } catch (e) { setOff(true); }
+  setTimeout(poll, state && state.busy ? 300 : 1000);
+}
+poll();
+</script>
+</body>
+</html>
